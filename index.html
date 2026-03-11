@@ -212,53 +212,77 @@
             groupB.add(baseB);
         }
 
-        // --- 03. 暗燕尾榫 (Secret/Blind) 翻转 180 度版 ---
+        // --- 03. 暗燕尾榫 (Secret/Blind) 终极完美重构版 ---
         function buildBlindDovetail() {
-            const depth = 6; 
-            const coverThickness = T - depth; // 4
+            // 核心设定：外部是完美的45度斜角，内部隐藏着深 6 的燕尾齿
+            const coreZ = 4; // 燕尾齿开始的深度
+            const coreDepth = 6; // 燕尾齿本身的厚度 (总共刚好 10)
+            const coreY = 6; // 燕尾齿的高度
 
-            // ---------- A板 (竖板/浅色) ----------
-            const shapeA = new THREE.Shape();
-            shapeA.moveTo(-18, -L); shapeA.lineTo(-18, 0);   
-            shapeA.lineTo(-9, 0); shapeA.lineTo(-11, depth); shapeA.lineTo(-1, depth); shapeA.lineTo(-3, 0);    
-            shapeA.lineTo(3, 0); shapeA.lineTo(1, depth); shapeA.lineTo(11, depth); shapeA.lineTo(9, 0);     
-            shapeA.lineTo(18, 0); shapeA.lineTo(18, -L); shapeA.closePath();
-
-            const geoA = new THREE.ExtrudeGeometry(shapeA, { depth: depth, bevelEnabled: false });
-            const meshA = createMesh(geoA, matA);
-
-            // 【顶部白色挡板】
-            const coverA = createMesh(new THREE.BoxGeometry(W, L + depth, coverThickness), matA);
-            coverA.position.set(0, -L/2 + depth/2, depth + coverThickness/2);
-
-            // 🌟 核心魔法：打包在一起翻转 180 度
-            const wrapperA = new THREE.Group();
-            const offsetGroup = new THREE.Group();
-            offsetGroup.position.set(0, 12, -5); 
-            offsetGroup.add(meshA);
-            offsetGroup.add(coverA);
-            wrapperA.position.set(0, -12, 1); 
-            wrapperA.add(offsetGroup);
-            wrapperA.rotation.y = Math.PI; // 这里就是让它绕y轴翻转180度
-            groupA.add(wrapperA);
-
-            // ---------- B板 (横板/深色) ----------
-            const pinShapes = [];
-            const p1 = new THREE.Shape(); p1.moveTo(-18,0); p1.lineTo(-18,depth); p1.lineTo(-11,depth); p1.lineTo(-9,0); p1.closePath(); pinShapes.push(p1);
-            const p2 = new THREE.Shape(); p2.moveTo(-3,0); p2.lineTo(-1,depth); p2.lineTo(1,depth); p2.lineTo(3,0); p2.closePath(); pinShapes.push(p2);
-            const p3 = new THREE.Shape(); p3.moveTo(9,0); p3.lineTo(11,depth); p3.lineTo(18,depth); p3.lineTo(18,0); p3.closePath(); pinShapes.push(p3);
-
-            const geoPins = new THREE.ExtrudeGeometry(pinShapes, { depth: depth, bevelEnabled: false });
-            groupB.add(createMesh(geoPins, matB));
-
-            // 【正面深色挡板】
-            const coverB = createMesh(new THREE.BoxGeometry(W, coverThickness, L + depth), matB);
-            coverB.position.set(0, depth + coverThickness/2, L/2 + depth/2);
-            groupB.add(coverB);
+            // ==========================================
+            // A板 (浅色 / 会移动的木板)
+            // ==========================================
             
-            const baseB = createMesh(new THREE.BoxGeometry(W, depth, L), matB);
-            baseB.position.set(0, depth/2, depth + L/2); 
+            // 1. A板的基础大木块 (往下方延伸)
+            const baseA = createMesh(new THREE.BoxGeometry(W, L, T), matA);
+            baseA.position.set(0, -L/2, T/2);
+            groupA.add(baseA);
+
+            // 2. A板前方的【45度斜角面具】
+            const shapeA_shell = new THREE.Shape();
+            shapeA_shell.moveTo(0, 0);        // 内部底角
+            shapeA_shell.lineTo(coreZ, 0);    // 往外延伸到燕尾齿根部
+            shapeA_shell.lineTo(coreZ, coreY);// 贴着燕尾齿往上
+            shapeA_shell.lineTo(0, T);        // 对角斜线，完美45度切面！
+            shapeA_shell.closePath();
+            
+            const shellA = createMesh(new THREE.ExtrudeGeometry(shapeA_shell, { depth: W, bevelEnabled: false }), matA);
+            shellA.rotation.y = -Math.PI / 2; // 调整朝向
+            shellA.position.x = W / 2;        // 居中
+            groupA.add(shellA);
+
+            // 3. A板内部隐藏的【燕尾齿】
+            const shapeA_tails = new THREE.Shape();
+            shapeA_tails.moveTo(-18, 0); shapeA_tails.lineTo(-18, coreY);
+            shapeA_tails.lineTo(-11, coreY); shapeA_tails.lineTo(-9, 0);
+            shapeA_tails.lineTo(-3, 0); shapeA_tails.lineTo(-1, coreY); shapeA_tails.lineTo(1, coreY); shapeA_tails.lineTo(3, 0);
+            shapeA_tails.lineTo(9, 0); shapeA_tails.lineTo(11, coreY); shapeA_tails.lineTo(18, coreY); shapeA_tails.lineTo(18, 0);
+            
+            const tailsA = createMesh(new THREE.ExtrudeGeometry(shapeA_tails, { depth: coreDepth, bevelEnabled: false }), matA);
+            tailsA.position.z = coreZ; // 藏在面具后面
+            groupA.add(tailsA);
+
+
+            // ==========================================
+            // B板 (深色 / 固定的木板)
+            // ==========================================
+            
+            // 1. B板的基础大木块 (往后方延伸)
+            const baseB = createMesh(new THREE.BoxGeometry(W, T, L), matB);
+            baseB.position.set(0, T/2, T + L/2);
             groupB.add(baseB);
+
+            // 2. B板顶部的【45度斜角面具】
+            const shapeB_shell = new THREE.Shape();
+            shapeB_shell.moveTo(T, 0);        // 内部底角
+            shapeB_shell.lineTo(T, T);        // 往上到顶
+            shapeB_shell.lineTo(0, T);        // 往前到外侧边缘
+            shapeB_shell.lineTo(coreZ, coreY);// 对角斜线，完美45度切面！
+            shapeB_shell.closePath();
+            
+            const shellB = createMesh(new THREE.ExtrudeGeometry(shapeB_shell, { depth: W, bevelEnabled: false }), matB);
+            shellB.rotation.y = -Math.PI / 2;
+            shellB.position.x = W / 2;
+            groupB.add(shellB);
+
+            // 3. B板内部掏空的【燕尾槽】 (填补A板燕尾齿的空隙)
+            const pinShapes = [];
+            const p1 = new THREE.Shape(); p1.moveTo(-9,0); p1.lineTo(-11,coreY); p1.lineTo(-1,coreY); p1.lineTo(-3,0); p1.closePath(); pinShapes.push(p1);
+            const p2 = new THREE.Shape(); p2.moveTo(3,0); p2.lineTo(1,coreY); p2.lineTo(11,coreY); p2.lineTo(9,0); p2.closePath(); pinShapes.push(p2);
+            
+            const pinsB = createMesh(new THREE.ExtrudeGeometry(pinShapes, { depth: coreDepth, bevelEnabled: false }), matB);
+            pinsB.position.z = coreZ; // 和A板的齿在同一深度交汇
+            groupB.add(pinsB);
         }
 
         // 全局切换方法
