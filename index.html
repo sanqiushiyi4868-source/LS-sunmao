@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>榫卯工艺 3D 互动解析 V8.4 完美版</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #1a1a1e; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; outline: none; }
+        
+        #ui-panel {
+            position: absolute; top: 20px; left: 20px; width: 300px; padding: 25px;
+            background: rgba(25, 25, 30, 0.9); backdrop-filter: blur(16px);
+            border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.08);
+            color: white; z-index: 10;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+            user-select: none;
+        }
+
+        h2 { margin: 0 0 5px 0; font-size: 20px; font-weight: 600; letter-spacing: 1px; color: #fff; }
+        p.subtitle { margin: 0 0 20px 0; font-size: 12px; color: #888; }
+
+        .btn-group { display: flex; flex-direction: column; gap: 10px; }
+        button {
+            background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255,255,255,0.1);
+            padding: 12px 15px; color: #ccc; border-radius: 8px; cursor: pointer; 
+            transition: all 0.3s; font-size: 14px; font-weight: 500; text-align: left;
+        }
+        button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+        button.active { background: #c28e5c; color: #fff; border-color: #c28e5c; box-shadow: 0 4px 15px rgba(194, 142, 92, 0.4); }
+
+        .instructions { margin-top: 25px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.1); }
+        .instructions h3 { font-size: 13px; color: #c28e5c; margin-bottom: 8px; }
+        .instructions ul { padding-left: 15px; font-size: 12px; color: #aaa; margin: 0; line-height: 1.8; }
+
+        #manual-control { margin-top: 15px; }
+        #manual-control label { font-size: 12px; color: #4ae290; display: block; margin-bottom: 5px; }
+        input[type="range"] { width: 100%; cursor: pointer; accent-color: #c28e5c; }
+
+        #status { margin-top: 20px; font-size: 12px; padding: 10px; background: rgba(255,255,255,0.05); border-radius: 6px; text-align: center; color: #aaa;}
+        
+        #video-feed {
+            position: absolute; bottom: 20px; left: 20px; width: 160px; height: 120px;
+            object-fit: cover; border-radius: 8px; opacity: 0.5; transform: scaleX(-1); z-index: 5;
+            border: 1px solid rgba(255,255,255,0.2); pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-panel">
+        <h2>榫卯结构解析</h2>
+        <p class="subtitle">Precision Wood Joinery V8.4</p>
+        
+        <div class="btn-group">
+            <button id="btn-through" onclick="changeJoint('through')" class="active">01. 明燕尾榫 (Through)</button>
+            <button id="btn-half-blind" onclick="changeJoint('half-blind')">02. 半暗燕尾榫 (Half-Blind)</button>
+            <button id="btn-blind" onclick="changeJoint('blind')">03. 暗燕尾榫 (Secret/Blind)</button>
+        </div>
+
+        <div class="instructions">
+            <h3>👁️ AI 交互模式</h3>
+            <ul>
+                <li><b>双手拉开：</b> 拔出榫卯</li>
+                <li><b>单手平移：</b> 360° 旋转视角</li>
+                <li><b>单手远近：</b> 动态缩放模型大小</li>
+            </ul>
+        </div>
+
+        <div id="manual-control">
+            <label>👇 手动拆解滑块 (辅助)</label>
+            <input type="range" id="slider-pull" min="-30" max="0" value="0" step="0.5">
+        </div>
+
+        <div id="status">正在检测摄像头环境...</div>
+    </div>
+
+    <video id="video-feed" playsinline></video>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <script>
+        // ==========================================
+        // 1. THREE.JS 基础场景与相机设置
+        // ==========================================
+        const scene = new THREE.Scene();
+        
+        // 调整最佳观测视角
+        const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(45, 35, 55); 
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, 0, 0);
+
+        // 光照设置
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffeedd, 1.2);
+        dirLight.position.set(30, 60, 50);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        const worldGroup = new THREE.Group();
+        scene.add(worldGroup);
+
+        // 板A(竖向，浅色) 和 板B(横向，深色)
+        let groupA = new THREE.Group(); 
+        let groupB = new THREE.Group(); 
+        worldGroup.add(groupA);
+        worldGroup.add(groupB);
+
+        // ==========================================
+        // 2. 严密的数学几何构建逻辑 (按需重构版)
+        // ==========================================
+        const matA = new THREE.MeshStandardMaterial({ color: '#f5dcb3', roughness: 0.8 }); // 浅木 (卯)
+        const matB = new THREE.MeshStandardMaterial({ color: '#6e4529', roughness: 0.9 }); // 深木 (枘及挡板)
+
+        function createMesh(geo, mat) {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.castShadow = true; mesh.receiveShadow = true;
+            return mesh;
+        }
+
+        function clearJoints() {
+            while(groupA.children.length > 0) groupA.remove(groupA.children[0]);
+            while(groupB.children.length > 0) groupB.remove(groupB.children[0]);
+            groupA.position.set(0,0,0);
+            groupB.position.set(0,0,0);
+        }
+
+        const W = 36; // 宽度
+        const T = 10; // 厚度
+        const L = 30; // 延展长度
+
+        // --- 01. 明燕尾榫 (Through) ---
+        function buildThroughDovetail() {
+            // A板 (竖板/浅色) - 画出燕尾齿的轮廓并拉伸
+            const shapeA = new THREE.Shape();
+            shapeA.moveTo(-18, -L); shapeA.lineTo(-18, 0);   
+            shapeA.lineTo(-9, 0); shapeA.lineTo(-11, T); shapeA.lineTo(-1, T); shapeA.lineTo(-3, 0);    
+            shapeA.lineTo(3, 0); shapeA.lineTo(1, T); shapeA.lineTo(11, T); shapeA.lineTo(9, 0);     
+            shapeA.lineTo(18, 0); shapeA.lineTo(18, -L); shapeA.closePath();
+
+            const geoA = new THREE.ExtrudeGeometry(shapeA, { depth: T, bevelEnabled: false });
+            groupA.add(createMesh(geoA, matA));
+
+            // B板 (横板/深色) - 梯形槽
+            const pinShapes = [];
+            const p1 = new THREE.Shape(); p1.moveTo(-18,0); p1.lineTo(-18,T); p1.lineTo(-11,T); p1.lineTo(-9,0); p1.closePath(); pinShapes.push(p1);
+            const p2 = new THREE.Shape(); p2.moveTo(-3,0); p2.lineTo(-1,T); p2.lineTo(1,T); p2.lineTo(3,0); p2.closePath(); pinShapes.push(p2);
+            const p3 = new THREE.Shape(); p3.moveTo(9,0); p3.lineTo(11,T); p3.lineTo(18,T); p3.lineTo(18,0); p3.closePath(); pinShapes.push(p3);
+
+            const geoPins = new THREE.ExtrudeGeometry(pinShapes, { depth: T, bevelEnabled: false });
+            groupB.add(createMesh(geoPins, matB));
+            
+            const baseB = createMesh(new THREE.BoxGeometry(W, T, L), matB);
+            baseB.position.set(0, T/2, T + L/2); 
+            groupB.add(baseB);
+        }
+
+        // --- 02. 半暗燕尾榫 (Half-Blind) 修复版 ---
+        // 表现：从外面看是一块完整的深色板，拉开后里面才是白色的齿。
+        function buildHalfBlindDovetail() {
+            const depth = 5; // 咬合进去的深度
+            const coverThickness = T - depth; // 正面挡板的厚度 (4)
+
+            // A板 (竖板/浅色) - 燕尾齿变短，只伸出 depth 的长度
+            const shapeA = new THREE.Shape();
+            shapeA.moveTo(-18, -L); shapeA.lineTo(-18, 0);   
+            shapeA.lineTo(-9, 0); shapeA.lineTo(-11, depth); shapeA.lineTo(-1, depth); shapeA.lineTo(-3, 0);    
+            shapeA.lineTo(3, 0); shapeA.lineTo(1, depth); shapeA.lineTo(11, depth); shapeA.lineTo(9, 0);     
+            shapeA.lineTo(18, 0); shapeA.lineTo(18, -L); shapeA.closePath();
+
+            const geoA = new THREE.ExtrudeGeometry(shapeA, { depth: T, bevelEnabled: false });
+            groupA.add(createMesh(geoA, matA));
+
+            // B板 (横板/深色) - Pins
+            const pinShapes = [];
+            const p1 = new THREE.Shape(); p1.moveTo(-18,0); p1.lineTo(-18,depth); p1.lineTo(-11,depth); p1.lineTo(-9,0); p1.closePath(); pinShapes.push(p1);
+            const p2 = new THREE.Shape(); p2.moveTo(-3,0); p2.lineTo(-1,depth); p2.lineTo(1,depth); p2.lineTo(3,0); p2.closePath(); pinShapes.push(p2);
+            const p3 = new THREE.Shape(); p3.moveTo(9,0); p3.lineTo(11,depth); p3.lineTo(18,depth); p3.lineTo(18,0); p3.closePath(); pinShapes.push(p3);
+
+            const geoPins = new THREE.ExtrudeGeometry(pinShapes, { depth: T, bevelEnabled: false });
+            groupB.add(createMesh(geoPins, matB));
+
+            // 【关键修改：正面深色挡板】
+            const coverB = createMesh(new THREE.BoxGeometry(W, depth, T), matB);
+            // 将挡板放在正面 (Y轴上半部分)
+            coverB.position.set(0, depth + coverThickness/2, T/2);
+            groupB.add(coverB);
+
+            const baseB = createMesh(new THREE.BoxGeometry(W, T, L), matB);
+            baseB.position.set(0, T/2, T + L/2); 
+            groupB.add(baseB);
+        }
+
+        // --- 03. 暗燕尾榫 (Secret/Blind) 翻转 180 度版 ---
+        function buildBlindDovetail() {
+            const depth = 6; 
+            const coverThickness = T - depth; // 4
+
+            // ---------- A板 (竖板/浅色) ----------
+            const shapeA = new THREE.Shape();
+            shapeA.moveTo(-18, -L); shapeA.lineTo(-18, 0);   
+            shapeA.lineTo(-9, 0); shapeA.lineTo(-11, depth); shapeA.lineTo(-1, depth); shapeA.lineTo(-3, 0);    
+            shapeA.lineTo(3, 0); shapeA.lineTo(1, depth); shapeA.lineTo(11, depth); shapeA.lineTo(9, 0);     
+            shapeA.lineTo(18, 0); shapeA.lineTo(18, -L); shapeA.closePath();
+
+            const geoA = new THREE.ExtrudeGeometry(shapeA, { depth: depth, bevelEnabled: false });
+            const meshA = createMesh(geoA, matA);
+
+            // 【顶部白色挡板】
+            const coverA = createMesh(new THREE.BoxGeometry(W, L + depth, coverThickness), matA);
+            coverA.position.set(0, -L/2 + depth/2, depth + coverThickness/2);
+
+            // 🌟 核心魔法：打包在一起翻转 180 度
+            const wrapperA = new THREE.Group();
+            const offsetGroup = new THREE.Group();
+            offsetGroup.position.set(0, 12, -5); 
+            offsetGroup.add(meshA);
+            offsetGroup.add(coverA);
+            wrapperA.position.set(0, -12, 1); 
+            wrapperA.add(offsetGroup);
+            wrapperA.rotation.y = Math.PI; // 这里就是让它绕y轴翻转180度
+            groupA.add(wrapperA);
+
+            // ---------- B板 (横板/深色) ----------
+            const pinShapes = [];
+            const p1 = new THREE.Shape(); p1.moveTo(-18,0); p1.lineTo(-18,depth); p1.lineTo(-11,depth); p1.lineTo(-9,0); p1.closePath(); pinShapes.push(p1);
+            const p2 = new THREE.Shape(); p2.moveTo(-3,0); p2.lineTo(-1,depth); p2.lineTo(1,depth); p2.lineTo(3,0); p2.closePath(); pinShapes.push(p2);
+            const p3 = new THREE.Shape(); p3.moveTo(9,0); p3.lineTo(11,depth); p3.lineTo(18,depth); p3.lineTo(18,0); p3.closePath(); pinShapes.push(p3);
+
+            const geoPins = new THREE.ExtrudeGeometry(pinShapes, { depth: depth, bevelEnabled: false });
+            groupB.add(createMesh(geoPins, matB));
+
+            // 【正面深色挡板】
+            const coverB = createMesh(new THREE.BoxGeometry(W, coverThickness, L + depth), matB);
+            coverB.position.set(0, depth + coverThickness/2, L/2 + depth/2);
+            groupB.add(coverB);
+            
+            const baseB = createMesh(new THREE.BoxGeometry(W, depth, L), matB);
+            baseB.position.set(0, depth/2, depth + L/2); 
+            groupB.add(baseB);
+        }
+
+        // 全局切换方法
+        window.changeJoint = function(type) {
+            document.querySelectorAll('.btn-group button').forEach(b => b.classList.remove('active'));
+            document.getElementById(`btn-${type}`).classList.add('active');
+            
+            clearJoints();
+            if(type === 'through') buildThroughDovetail();
+            else if(type === 'half-blind') buildHalfBlindDovetail();
+            else if(type === 'blind') buildBlindDovetail();
+        };
+
+        changeJoint('through');
+
+        // ==========================================
+        // 3. AI 手势与交互逻辑 (加入手掌远近缩放)
+        // ==========================================
+        let targetPullZ = 0; 
+        let targetRotX = 0;
+        let targetRotY = -Math.PI / 8;
+        let targetScale = 1.0; 
+
+        const statusElement = document.getElementById('status');
+        const sliderPull = document.getElementById('slider-pull');
+
+        sliderPull.addEventListener('input', (e) => {
+            targetPullZ = parseFloat(e.target.value);
+        });
+
+        const videoElement = document.getElementById('video-feed');
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                statusElement.innerText = "✅ 手势已追踪，可以开始控制";
+                statusElement.style.color = "#4ae290";
+
+                const marks = results.multiHandLandmarks;
+                
+                // 【单手模式：旋转与缩放】
+                if (marks.length === 1) {
+                    const hand = marks[0];
+                    const wrist = hand[0];
+                    const palm = hand[9]; 
+                    
+                    // 1. 手掌移动控制旋转
+                    targetRotY = (palm.x - 0.5) * 4;
+                    targetRotX = (palm.y - 0.5) * 4;
+
+                    // 2. 【核心功能】手掌远近控制模型大小
+                    // 计算手腕到掌心的投影距离（手掌越靠近摄像头，该值越大）
+                    const handSize = Math.hypot(palm.x - wrist.x, palm.y - wrist.y);
+                    
+                    // 将 handSize (通常在 0.1 到 0.5 之间) 映射到缩放比例 (0.5 到 2.5)
+                    let newScale = 0.5 + (handSize - 0.15) * 5.0; 
+                    targetScale = Math.max(0.6, Math.min(2.5, newScale)); 
+                }
+                // 【双手模式：拆解榫卯】
+                else if (marks.length === 2) {
+                    const dist = Math.hypot(marks[0][9].x - marks[1][9].x, marks[0][9].y - marks[1][9].y);
+                    // 双手拉开，板A 沿 -Z 轴滑出
+                    targetPullZ = Math.min(0, -(dist - 0.2) * 50); 
+                    if(targetPullZ < -30) targetPullZ = -30; 
+                    
+                    sliderPull.value = targetPullZ;
+                }
+            } else {
+                statusElement.innerText = "请将双手举入摄像头画面";
+                statusElement.style.color = "#aaa";
+            }
+        });
+
+        const cameraUtils = new Camera(videoElement, { 
+            onFrame: async () => { await hands.send({image: videoElement}); }, 
+            width: 640, height: 480 
+        });
+        
+        cameraUtils.start().catch(err => {
+            statusElement.innerHTML = "⚠️ 浏览器拦截了摄像头权限。<br>已自动切换为<b>滑块/鼠标控制</b>。";
+            statusElement.style.color = "#e24a4a";
+            videoElement.style.display = "none";
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ==========================================
+        // 4. 渲染循环 (流畅缓动)
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+
+            // 物理方向拔出 (A板只能沿Z轴移动)
+            groupA.position.z += (targetPullZ - groupA.position.z) * 0.15;
+
+            // 整体缓动旋转
+            worldGroup.rotation.x += (targetRotX - worldGroup.rotation.x) * 0.08;
+            worldGroup.rotation.y += (targetRotY - worldGroup.rotation.y) * 0.08;
+
+            // 整体缓动缩放
+            worldGroup.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.1);
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+    </script>
+</body>
+</html>
